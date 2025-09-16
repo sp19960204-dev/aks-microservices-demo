@@ -8,7 +8,7 @@ on:
     inputs:
       image_tag:
         description: 'Tag of the Docker image to deploy'
-        required: true
+        required: false
         default: 'latest'
 
 permissions:
@@ -22,19 +22,20 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Use workflow input when provided (manual runs), else default to 'latest' on push
+      IMAGE_TAG: ${{ github.event.inputs.image_tag || 'latest' }}
     steps:
-      - name: Checkout code
+      - name: Checkout repo
         uses: actions/checkout@v3
 
       - name: Install Azure CLI
-        run: |
-          curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+        run: curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
 
       - name: Verify Azure CLI installation
-        run: |
-          az --version
+        run: az --version
 
-      - name: Log in to Azure
+      - name: Log in to Azure (OIDC)
         uses: azure/login@v1.4.7
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -42,24 +43,33 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Get AKS Credentials
-        run: |
-          az aks get-credentials --resource-group microservices-demo-rg --name microservices-demo-aks --overwrite-existing
+        run: az aks get-credentials --resource-group microservices-demo-rg --name microservices-demo-aks --overwrite-existing
 
       - name: Verify kubectl context
-        run: |
-          kubectl config current-context
+        run: kubectl config current-context
 
-      - name: Deploy all services
-        run: |
-          echo "Deploying all services using release/kubernetes-manifests.yaml"
-          kubectl apply -f release/kubernetes-manifests.yaml
+      - name: Apply Kubernetes manifests
+        run: kubectl apply -f release/kubernetes-manifests.yaml
 
-      - name: Update image tags for each service
+      - name: Update image tags for all services
         run: |
-          echo "Updating image tags for all services to ${{ github.event.inputs.image_tag }}"
-          kubectl set image deployment/currencyservice server=skilltechregistry.azurecr.io/currencyservice:${{ github.event.inputs.image_tag }} --namespace ${{ env.AKS_NAMESPACE }}
-          # Add other services here (similar kubectl set image commands)
+          set -euo pipefail
+          T="$IMAGE_TAG"
+          NS="${{ env.AKS_NAMESPACE }}"
+          ACR="${{ env.ACR_NAME }}.azurecr.io"
+
+          kubectl set image deployment/adservice                 server=$ACR/adservice:$T                 -n "$NS" || true
+          kubectl set image deployment/cartservice               server=$ACR/cartservice:$T               -n "$NS" || true
+          kubectl set image deployment/checkoutservice           server=$ACR/checkoutservice:$T           -n "$NS" || true
+          kubectl set image deployment/currencyservice           server=$ACR/currencyservice:$T           -n "$NS" || true
+          kubectl set image deployment/emailservice              server=$ACR/emailservice:$T              -n "$NS" || true
+          kubectl set image deployment/frontend                  server=$ACR/frontend:$T                  -n "$NS" || true
+          kubectl set image deployment/loadgenerator             server=$ACR/loadgenerator:$T             -n "$NS" || true
+          kubectl set image deployment/paymentservice            server=$ACR/paymentservice:$T            -n "$NS" || true
+          kubectl set image deployment/productcatalogservice     server=$ACR/productcatalogservice:$T     -n "$NS" || true
+          kubectl set image deployment/recommendationservice     server=$ACR/recommendationservice:$T     -n "$NS" || true
+          kubectl set image deployment/shippingservice           server=$ACR/shippingservice:$T           -n "$NS" || true
+          kubectl set image deployment/shoppingassistantservice  server=$ACR/shoppingassistantservice:$T  -n "$NS" || true
 
       - name: Azure CLI logout
-        run: |
-          az logout
+        run: az logout

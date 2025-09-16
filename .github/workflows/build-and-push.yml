@@ -33,21 +33,23 @@ jobs:
           - src/recommendationservice
           - src/shippingservice
           - src/shoppingassistantservice
-    outputs:
-      images: ${{ steps.set-images-output.outputs.images }}
     steps:
-      - name: Checkout code
+      - name: Checkout this repo (workflows & manifests)
         uses: actions/checkout@v3
+
+      - name: Fetch demo app source (Google Online Boutique)
+        run: |
+          rm -rf src
+          git clone --depth=1 https://github.com/GoogleCloudPlatform/microservices-demo.git src
 
       - name: Install Azure CLI
         run: |
           curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
 
       - name: Verify Azure CLI installation
-        run: |
-          az --version
+        run: az --version
 
-      - name: Log in to Azure
+      - name: Log in to Azure (OIDC)
         uses: azure/login@v1.4.7
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -55,38 +57,35 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Log in to Azure Container Registry
-        run: |
-          az acr login --name ${{ env.ACR_NAME }}
+        run: az acr login --name ${{ env.ACR_NAME }}
 
       - name: Build and push Docker image
         run: |
+          set -euo pipefail
           DOCKERFILE_PATH=${{ matrix.service }}
           if [ ! -f "$DOCKERFILE_PATH/Dockerfile" ]; then
             DOCKERFILE_PATH=${{ matrix.service }}/src
           fi
-
           if [ ! -f "$DOCKERFILE_PATH/Dockerfile" ]; then
             echo "Error: Dockerfile not found in $DOCKERFILE_PATH"
             exit 1
           fi
 
-          cd $DOCKERFILE_PATH
+          cd "$DOCKERFILE_PATH"
 
-          if [ "${{ matrix.service }}" == "src/cartservice/src" ]; then
+          # Image name = ACR/<service>, with special-case for cartservice path
+          if [ "${{ matrix.service }}" = "src/cartservice/src" ]; then
             IMAGE_NAME=${{ env.ACR_NAME }}.azurecr.io/cartservice
           else
-            IMAGE_NAME=${{ env.ACR_NAME }}.azurecr.io/$(basename ${{ matrix.service }})
+            IMAGE_NAME=${{ env.ACR_NAME }}.azurecr.io/$(basename "${{ matrix.service }}")
           fi
 
+          # Optional deps (builder will handle most cases)
           if [ -f "requirements.txt" ]; then
-            pip install --upgrade pip
-            pip install -r requirements.txt
+            pip install --upgrade pip && pip install -r requirements.txt
           elif [ -f "go.mod" ] && [ -f "go.sum" ]; then
             go mod download
           fi
 
-          docker build -t $IMAGE_NAME:latest .
-          docker push $IMAGE_NAME:latest
-
-      - id: set-images-output
-        run: echo "images=$(echo ${{ matrix.service }} | sed 's/src\///g' | sed 's/\/src//g')" >> $GITHUB_OUTPUT
+          docker build -t "$IMAGE_NAME:latest" .
+          docker push "$IMAGE_NAME:latest"
